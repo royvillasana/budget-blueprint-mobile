@@ -1,1 +1,3 @@
 project_id = "argljxckskbbahcfnpdn"
+[functions.bbva-personal]
+verify_jwt = false

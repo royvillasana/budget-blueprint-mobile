@@ -1,10 +1,14 @@
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { componentTagger } from "lovable-tagger";
 
 // https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const personalBanking = env.VITE_BBVA_PERSONAL_PILOT === 'true';
+  const supabaseOrigin = personalBanking ? new URL(env.VITE_SUPABASE_URL).origin : '';
+  return {
   base: '/', // For custom domain (www.rialnexus.com)
   server: {
     host: "::",
@@ -68,7 +72,19 @@ export default defineConfig(({ mode }) => ({
   },
   plugins: [
     react(),
-    mode === "development" && componentTagger()
+    mode === "development" && !personalBanking && componentTagger(),
+    personalBanking && {
+      name: 'local-only-banking-shell',
+      transformIndexHtml(html: string) {
+        const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+          "img-src 'self' data:; connect-src 'self' " + supabaseOrigin + "; object-src 'none'; base-uri 'none'; form-action 'self'";
+        return html
+          .replace(/<script id="legacy-unicorn-animation"[^>]*>[\s\S]*?<\/script>/, '')
+          .replace(/<(?:meta|link)[^>]+https:\/\/(?:cdn\.jsdelivr\.net|lovable\.dev)[^>]+>/g, '')
+          .replace('<head>', '<head>\n  <meta http-equiv="Content-Security-Policy" content="' + csp + '">\n  <meta name="robots" content="noindex, nofollow">')
+          .replace('<html lang="en" class="dark">', '<html lang="es">');
+      },
+    }
   ].filter(Boolean),
   resolve: {
     alias: {
@@ -85,4 +101,5 @@ export default defineConfig(({ mode }) => ({
     ],
     exclude: ['shiki'] // Shiki puede causar problemas en optimización
   }
-}));
+};
+});

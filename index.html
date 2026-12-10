@@ -2,6 +2,7 @@
 <html lang="en" class="dark">
 
 <head>
+  <meta name="referrer" content="no-referrer" />
   <meta charset="UTF-8" />
   <meta name="viewport"
     content="width=device-width, initial-scale=1.0" />
@@ -64,7 +65,7 @@
   <script type="module" src="/src/main.tsx"></script>
 
   <!-- Cargar UnicornStudio de forma asíncrona y diferida -->
-  <script type="text/javascript" defer>
+  <script id="legacy-unicorn-animation" type="text/javascript" defer>
     // Delay loading until page is interactive
     if ('requestIdleCallback' in window) {
       requestIdleCallback(function() {
