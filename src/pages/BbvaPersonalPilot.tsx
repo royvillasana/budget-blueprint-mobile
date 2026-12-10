@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { cleanPilotCode, neutralEmailNotice, requestPilotAccess, verifyPilotCode } from '@/lib/bbva-pilot-auth';
 import { supabase } from '@/integrations/supabase/client';
 import type { Session } from '@supabase/supabase-js';
 import { onVisibleRefresh } from '../../supabase/functions/_shared/bbva-refresh';
@@ -22,6 +23,7 @@ const messages: Record<string, string> = {
   invalid_consent: 'El permiso caducó o ya se usó. Vuelve a conectar desde esta pantalla.',
   error: 'No se pudo completar la consulta. Inténtalo más tarde.',
 };
+const emailCodeEnabled = import.meta.env.VITE_BBVA_PILOT_EMAIL_CODE === 'true';
 const button = 'rounded-lg bg-blue-700 px-4 py-2.5 text-white hover:bg-blue-800 disabled:opacity-60';
 const secondary = 'rounded-lg border border-slate-300 px-4 py-2.5 hover:bg-slate-100 disabled:opacity-60';
 
@@ -45,6 +47,8 @@ function takeBankCallback() {
 export default function BbvaPersonalPilot() {
   const [session, setSession] = useState<Session | null | undefined>();
   const [email, setEmail] = useState('');
+  const [requestedEmail, setRequestedEmail] = useState('');
+  const [code, setCode] = useState('');
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -57,8 +61,14 @@ export default function BbvaPersonalPilot() {
     let live = true;
     const changeSession = (s: Session | null) => {
       if (!live) return;
-      if (userRef.current !== (s?.user.id ?? null)) setSnapshot(null);
-      userRef.current = s?.user.id ?? null;
+      const nextUser = s?.user.id ?? null;
+      if (userRef.current !== nextUser) {
+        setSnapshot(null);
+        setCode('');
+        setRequestedEmail('');
+        setNotice('');
+      }
+      userRef.current = nextUser;
       setSession(s);
     };
     void supabase.auth.getSession().then(({ data }) => changeSession(data.session));
@@ -107,18 +117,49 @@ export default function BbvaPersonalPilot() {
         <h1 className="mt-1 text-3xl font-semibold">Movimientos de BBVA</h1>
         <p className="mt-2 text-sm text-slate-600">Solo lectura mediante Enable Banking. No se pueden hacer pagos.</p>
         {session === undefined && <p className="mt-6">Abriendo RialNexus…</p>}
-        {session === null && <form className="mt-6 space-y-3 rounded-xl border bg-white p-4" onSubmit={async event => {
-          event.preventDefault();
-          setBusy(true);
-          try {
-            await supabase.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: false, emailRedirectTo: location.origin + '/' } });
-            setNotice('Si tu correo tiene acceso, recibirás un enlace para iniciar sesión.');
-          } catch { setNotice(messages.error); } finally { setBusy(false); }
-        }}>
-          <label htmlFor="pilot-email" className="block font-medium">Correo de acceso</label>
-          <input id="pilot-email" className="w-full rounded-lg border p-3" autoComplete="email" type="email" required value={email} onChange={event => setEmail(event.target.value)} />
-          <button className={button} disabled={busy}>Enviar enlace de acceso</button>
-        </form>}
+        {session === null && <div className="mt-6 space-y-4 rounded-xl border bg-white p-4">
+          <form className="space-y-3" onSubmit={async event => {
+            event.preventDefault();
+            if (busy) return;
+            const address = email.trim();
+            setBusy(true);
+            setRequestedEmail('');
+            setCode('');
+            const status = await requestPilotAccess(supabase.auth, address, location.origin);
+            setRequestedEmail(emailCodeEnabled ? address : '');
+            setNotice(status === 'unconfirmed' && !navigator.onLine
+              ? 'Estás sin conexión. Vuelve a intentarlo cuando se restablezca.'
+              : neutralEmailNotice);
+            setBusy(false);
+          }}>
+            <label htmlFor="pilot-email" className="block font-medium">Correo de acceso</label>
+            <input id="pilot-email" className="w-full rounded-lg border p-3" autoComplete="email" type="email"
+              required value={email} disabled={busy}
+              onChange={event => {
+                setEmail(event.target.value);
+                setRequestedEmail('');
+                setCode('');
+                setNotice('');
+              }} />
+            <button className={button} disabled={busy}>{emailCodeEnabled ? 'Solicitar acceso por correo' : 'Solicitar enlace de acceso'}</button>
+          </form>
+          {!!requestedEmail && <form className="space-y-3 border-t pt-4" onSubmit={async event => {
+            event.preventDefault();
+            if (busy || !/^\d{6,10}$/.test(cleanPilotCode(code))) return;
+            setBusy(true);
+            const ok = await verifyPilotCode(supabase.auth, requestedEmail, code);
+            setCode('');
+            setNotice(ok ? '' : 'No se pudo validar el código. Comprueba que sea el más reciente o solicita otro.');
+            setBusy(false);
+          }}>
+            <label htmlFor="pilot-code" className="block font-medium">Código de RialNexus</label>
+            <p className="text-sm text-slate-600">Si recibiste un código por correo, escríbelo aquí. No es un código de BBVA.</p>
+            <input id="pilot-code" className="w-full rounded-lg border p-3" type="text" inputMode="numeric"
+              autoComplete="one-time-code" autoCorrect="off" spellCheck={false} enterKeyHint="go" maxLength={14}
+              required value={code} disabled={busy} onChange={event => setCode(event.target.value)} />
+            <button className={secondary} disabled={busy || !/^\d{6,10}$/.test(cleanPilotCode(code))}>Iniciar sesión</button>
+          </form>}
+        </div>}
         {session && <section className="mt-6 rounded-xl border bg-white p-4" aria-label="Conexión bancaria">
           <div className="flex flex-wrap justify-between gap-3">
             <div>
